@@ -34,7 +34,10 @@
   const form = document.getElementById("exam-form");
   const submitDialog = document.getElementById("submit-confirmation");
   const fullscreenGate = document.getElementById("fullscreen-gate");
+  const fullscreenTitle = document.getElementById("fullscreen-title");
+  const fullscreenDescription = document.getElementById("fullscreen-description");
   const fullscreenError = document.getElementById("fullscreen-error");
+  const enterFullscreenButton = document.getElementById("enter-fullscreen");
   const continueWithoutFullscreen = document.getElementById("continue-without-fullscreen");
   const fullscreenStatus = document.getElementById("fullscreen-status");
   const fullscreenMessage = document.getElementById("fullscreen-message");
@@ -57,12 +60,25 @@
   let submitPending = false;
   let retryTimer = 0;
   let examStarted = Boolean(document.fullscreenElement);
+  let fullscreenSuspended = false;
+  let examExpired = false;
+
+  const setFormLocked = (locked) => {
+    form.inert = locked;
+    form.querySelectorAll("input, button").forEach((control) => {
+      control.disabled = locked;
+    });
+  };
 
   const showFullscreenFailure = (message) => {
-    if (fullscreenGate.open) {
+    if (fullscreenGate.open && !examStarted) {
       fullscreenError.textContent = message;
       fullscreenError.hidden = false;
       continueWithoutFullscreen.hidden = false;
+    } else if (fullscreenGate.open) {
+      fullscreenError.textContent = message;
+      fullscreenError.hidden = false;
+      continueWithoutFullscreen.hidden = true;
     } else {
       fullscreenStatus.hidden = false;
       fullscreenMessage.textContent = message;
@@ -70,7 +86,9 @@
   };
   const enterFullscreen = async () => {
     if (!document.documentElement.requestFullscreen) {
-      showFullscreenFailure("Fullscreen is not supported by this browser. You may continue, but the exam will not be fullscreen.");
+      showFullscreenFailure(examStarted
+        ? "Fullscreen is not supported by this browser. Your timer is still running."
+        : "Fullscreen is not supported by this browser. You may continue, but the exam will not be fullscreen.");
       return;
     }
     try {
@@ -78,10 +96,12 @@
       examStarted = true;
       if (fullscreenGate.open) fullscreenGate.close();
     } catch {
-      showFullscreenFailure("Fullscreen was blocked. Allow fullscreen in your browser and try again, or continue with a warning.");
+      showFullscreenFailure(examStarted
+        ? "Fullscreen was blocked. Allow fullscreen in your browser and try again. Your timer is still running."
+        : "Fullscreen was blocked. Allow fullscreen in your browser and try again, or continue with a warning.");
     }
   };
-  document.getElementById("enter-fullscreen").addEventListener("click", enterFullscreen);
+  enterFullscreenButton.addEventListener("click", enterFullscreen);
   continueWithoutFullscreen.addEventListener("click", () => {
     examStarted = true;
     fullscreenGate.close();
@@ -96,9 +116,26 @@
       fullscreenStatus.hidden = true;
       fullscreenError.hidden = true;
       if (fullscreenGate.open) fullscreenGate.close();
+      if (fullscreenSuspended && !examExpired) {
+        if (Date.now() >= deadline) {
+          expireExam();
+        } else {
+          fullscreenSuspended = false;
+          setFormLocked(false);
+          if (dirty) queueSave(0);
+        }
+      }
     } else if (examStarted) {
-      fullscreenStatus.hidden = false;
-      fullscreenMessage.textContent = "Fullscreen was exited. Your exam is still running; re-enter fullscreen to continue.";
+      fullscreenSuspended = true;
+      setFormLocked(true);
+      window.clearTimeout(retryTimer);
+      fullscreenTitle.textContent = "Return to fullscreen to continue";
+      fullscreenDescription.textContent = "Fullscreen was exited. Your exam timer is still running, but answering is paused until you return to fullscreen.";
+      enterFullscreenButton.textContent = "Return to fullscreen";
+      fullscreenError.hidden = true;
+      continueWithoutFullscreen.hidden = true;
+      fullscreenStatus.hidden = true;
+      if (!fullscreenGate.open) fullscreenGate.showModal();
     }
   });
   if (!document.fullscreenElement) fullscreenGate.showModal();
@@ -166,8 +203,19 @@
     window.clearTimeout(retryTimer);
     retryTimer = window.setTimeout(saveAnswers, delay);
   };
+  const expireExam = () => {
+    if (examExpired) return;
+    examExpired = true;
+    warning.textContent = "Time is up. Your examination is being submitted.";
+    if (submitDialog.open) submitDialog.close();
+    setFormLocked(true);
+    submitPending = true;
+    dirty = true;
+    queueSave(0);
+  };
   const saveAnswers = async () => {
     if ((!dirty && !submitPending) || saving) return;
+    if (fullscreenSuspended && !submitPending) return;
     if (!navigator.onLine) {
       saveStatus.textContent = "Offline — unsaved answers are kept in this browser and will sync when reconnected.";
       return;
@@ -226,6 +274,11 @@
   updateProgress();
   if (dirty) queueSave(0);
   radios.forEach((input) => input.addEventListener("change", () => {
+    if (fullscreenSuspended || examExpired) return;
+    if (Date.now() >= deadline) {
+      expireExam();
+      return;
+    }
     changedVersion += 1;
     dirty = true;
     pendingAnswers.set(input.name.replace("question_", ""), input.value);
@@ -242,7 +295,7 @@
     if (dirty || submitPending) saveStatus.textContent = "Offline — unsaved answers are kept in this browser and will sync when reconnected.";
   });
   window.addEventListener("pagehide", () => {
-    if (!dirty || saving) return;
+    if (!dirty || saving || (fullscreenSuspended && !submitPending)) return;
     const body = new Blob([JSON.stringify({answers: Object.fromEntries(pendingAnswers), submit: submitPending})], {type: "application/json"});
     navigator.sendBeacon(form.dataset.saveUrl, body);
   });
@@ -254,6 +307,11 @@
 
   form.addEventListener("submit", (event) => {
     event.preventDefault();
+    if (fullscreenSuspended || examExpired) return;
+    if (Date.now() >= deadline) {
+      expireExam();
+      return;
+    }
     const unanswered = [...form.querySelectorAll(".cbt-question")]
       .filter((question) => !question.querySelector('input[type="radio"]:checked')).length;
     submitMessage.textContent = unanswered
@@ -287,10 +345,7 @@
       warning.textContent = "Warning: less than 1 minute remaining.";
     }
     if (seconds <= 0) {
-      warning.textContent = "Time is up. Submitting your examination...";
-      submitPending = true;
-      dirty = true;
-      queueSave(0);
+      expireExam();
       return;
     }
     window.setTimeout(render, 1000);

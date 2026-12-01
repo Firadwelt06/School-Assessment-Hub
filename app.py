@@ -1664,6 +1664,9 @@ def take_exam(exam_id):
         if not existing:
             flash("Start the exam before submitting answers.", "error")
             return redirect(url_for("dashboard"))
+        if (datetime.now() - started).total_seconds() >= exam["duration_minutes"] * 60:
+            save_attempt_answers(existing["id"], {}, questions, submit=True)
+            return redirect(url_for("exam_result", exam_id=exam_id))
         answers = {}
         for question in questions:
             field = f"question_{question['id']}"
@@ -1744,6 +1747,8 @@ def save_exam_answers(exam_id):
     expired = (datetime.now() - started).total_seconds() >= attempt["duration_minutes"] * 60
     if attempt["submitted_at"]:
         return jsonify(status="submitted", result_url=url_for("exam_result", exam_id=exam_id))
+    if expired:
+        answers = {}
     result = save_attempt_answers(
         attempt["id"], answers, questions,
         submit=payload.get("submit") is True or expired,

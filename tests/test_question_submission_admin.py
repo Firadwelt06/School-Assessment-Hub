@@ -636,6 +636,7 @@ class QuestionSubmissionAdminTests(unittest.TestCase):
             self.assertIn("Enter fullscreen", page)
             self.assertIn("Continue without fullscreen", page)
             self.assertIn("Fullscreen was exited", page)
+            self.assertIn("answering is paused until you return to fullscreen", page)
             self.assertIn("The exam timer is already running", page)
         finally:
             if exam_id is not None:
