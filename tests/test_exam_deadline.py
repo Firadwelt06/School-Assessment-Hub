@@ -27,6 +27,7 @@ class ExamDeadlineTests(unittest.TestCase):
 
     def setUp(self):
         assessment_app.execute("DELETE FROM responses")
+        assessment_app.execute("DELETE FROM fullscreen_exit_events")
         assessment_app.execute("DELETE FROM attempts")
         assessment_app.execute("DELETE FROM exam_questions")
         assessment_app.execute("DELETE FROM exams")
@@ -67,6 +68,14 @@ class ExamDeadlineTests(unittest.TestCase):
         with self.client.session_transaction() as session:
             session["user_id"] = self.student_id
 
+    def tearDown(self):
+        assessment_app.execute("DELETE FROM responses")
+        assessment_app.execute("DELETE FROM fullscreen_exit_events")
+        assessment_app.execute("DELETE FROM attempts")
+        assessment_app.execute("DELETE FROM exam_questions")
+        assessment_app.execute("DELETE FROM exams")
+        assessment_app.execute("DELETE FROM questions")
+
     def assert_expired_submission_keeps_only_saved_answers(self):
         response = assessment_app.query(
             "SELECT answer FROM responses WHERE attempt_id = ? AND question_id = ?",
@@ -100,6 +109,37 @@ class ExamDeadlineTests(unittest.TestCase):
 
         self.assertEqual(response.status_code, 302)
         self.assertEqual(response.location, f"/exams/{self.exam_id}/result")
+        self.assert_expired_submission_keeps_only_saved_answers()
+
+    def test_fourth_fullscreen_exit_submits_with_only_previously_saved_answers(self):
+        assessment_app.execute(
+            "UPDATE attempts SET started_at = ? WHERE id = ?",
+            (datetime.now().isoformat(timespec="seconds"), self.attempt_id),
+        )
+
+        for violations in range(1, 4):
+            response = self.client.post(
+                f"/exams/{self.exam_id}/fullscreen-exit",
+                json={"event_id": f"fullscreen-exit-event-{violations}"},
+            )
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(response.json["status"], "warning")
+            self.assertEqual(response.json["violations"], violations)
+
+        duplicate = self.client.post(
+            f"/exams/{self.exam_id}/fullscreen-exit",
+            json={"event_id": "fullscreen-exit-event-3"},
+        )
+        self.assertEqual(duplicate.json["violations"], 3)
+
+        fourth = self.client.post(
+            f"/exams/{self.exam_id}/fullscreen-exit",
+            json={"event_id": "fullscreen-exit-event-4"},
+        )
+        self.assertEqual(fourth.status_code, 200)
+        self.assertEqual(fourth.json["status"], "submitted")
+        self.assertEqual(fourth.json["reason"], "fullscreen_limit")
+        self.assertEqual(fourth.json["violations"], 4)
         self.assert_expired_submission_keeps_only_saved_answers()
 
 
