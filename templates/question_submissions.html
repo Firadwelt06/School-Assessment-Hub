@@ -83,10 +83,17 @@
       <a href="{{ url_for('admin_question_submissions', status=value) }}" {% if status_filter == value %}aria-current="page"{% endif %}>{{ label }}</a>
     {% endfor %}
   </nav>
+    {% if status_filter == 'pending' and submissions %}
+    <form id="batch-approve-form" method="post" action="{{ url_for('batch_approve_question_submissions') }}">
+      <p class="muted">Select pending questions below to approve them together into the local question bank.</p>
+      <button class="button primary">Approve selected questions</button>
+    </form>
+    {% endif %}
 </section>
 {% for submission in submissions %}
 <section class="panel">
-  <div class="section-title"><h2>{{ submission.subject }} · {{ submission.topic }}</h2><span class="muted">{{ submission.teacher_name }} ({{ submission.teacher_username }})</span></div>
+    {% if status_filter == 'pending' %}<label><input type="checkbox" name="submission_ids" value="{{ submission.id }}" form="batch-approve-form"> Select for batch approval</label>{% endif %}
+    <div class="section-title"><h2>{{ submission.subject }} · {{ submission.topic }}</h2><span class="muted">{{ submission.teacher_name }} ({{ submission.teacher_username }})</span></div>
   <p><strong>Status:</strong> {{ submission.status|capitalize }} · <strong>Submitted:</strong> {{ submission.submitted_at }}</p>
   <p><strong>Class:</strong> {{ submission.class_name or 'Not specified' }} · <strong>Difficulty:</strong> {{ submission.difficulty|capitalize }}</p>
   {% if submission.image_path %}<img src="{{ url_for('uploads', filename=submission.image_path) }}" alt="Question image attached by {{ submission.teacher_name }}" style="max-width: min(100%, 520px); max-height: 360px; object-fit: contain">{% endif %}

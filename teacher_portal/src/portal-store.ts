@@ -139,6 +139,7 @@ export interface PortalStore {
   upsertExamResults(results: ExamResult[]): Promise<void>;
   deleteExamResults(ids: string[]): Promise<void>;
   listTeacherResults(subjects: string[], classes: string[]): Promise<ExamResult[]>;
+  listAdminResults(): Promise<ExamResult[]>;
 }
 
 export interface ImageStore {

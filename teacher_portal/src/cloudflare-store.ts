@@ -400,6 +400,15 @@ export class D1PortalStore implements PortalStore {
     ).bind(...subjects, ...classes).all<ExamResult>();
     return result.results;
   }
+
+  async listAdminResults() {
+    const result = await this.db.prepare(
+      `SELECT id, student_name, student_username, class_name, title, subject, exam_type,
+       score, total, submitted_at FROM exam_results
+       ORDER BY submitted_at DESC LIMIT 250`,
+    ).all<ExamResult>();
+    return result.results;
+  }
 }
 
 export class R2ImageStore implements ImageStore {

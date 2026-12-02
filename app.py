@@ -298,7 +298,12 @@ def init_mysql_db():
         """CREATE TABLE IF NOT EXISTS attempts (
             id INT PRIMARY KEY AUTO_INCREMENT, exam_id INT NOT NULL, student_id INT NOT NULL,
             score DOUBLE NOT NULL, total INT NOT NULL, started_at VARCHAR(40) NOT NULL,
-            submitted_at VARCHAR(40) NOT NULL, UNIQUE KEY unique_attempt (exam_id, student_id)
+            submitted_at VARCHAR(40) NOT NULL, fullscreen_exits INT NOT NULL DEFAULT 0,
+            UNIQUE KEY unique_attempt (exam_id, student_id)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4""",
+        """CREATE TABLE IF NOT EXISTS fullscreen_exit_events (
+            attempt_id INT NOT NULL, event_id VARCHAR(80) NOT NULL,
+            PRIMARY KEY (attempt_id, event_id)
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4""",
         """CREATE TABLE IF NOT EXISTS responses (
             attempt_id INT NOT NULL, question_id INT NOT NULL, answer VARCHAR(10),
@@ -340,6 +345,11 @@ def init_mysql_db():
                 cursor.execute(
                     "ALTER TABLE subject_access_codes ADD COLUMN role "
                     "ENUM('teacher', 'student') NOT NULL DEFAULT 'student' AFTER subject"
+                )
+            cursor.execute("SHOW COLUMNS FROM attempts LIKE 'fullscreen_exits'")
+            if not cursor.fetchone():
+                cursor.execute(
+                    "ALTER TABLE attempts ADD COLUMN fullscreen_exits INT NOT NULL DEFAULT 0"
                 )
             cursor.execute("SELECT COUNT(*) AS count FROM users")
             if cursor.fetchone()["count"] == 0:
@@ -408,7 +418,12 @@ def init_db():
         CREATE TABLE IF NOT EXISTS attempts (
             id INTEGER PRIMARY KEY AUTOINCREMENT, exam_id INTEGER NOT NULL,
             student_id INTEGER NOT NULL, score REAL NOT NULL, total INTEGER NOT NULL,
-            started_at TEXT NOT NULL, submitted_at TEXT NOT NULL, UNIQUE(exam_id, student_id)
+            started_at TEXT NOT NULL, submitted_at TEXT NOT NULL,
+            fullscreen_exits INTEGER NOT NULL DEFAULT 0, UNIQUE(exam_id, student_id)
+        );
+        CREATE TABLE IF NOT EXISTS fullscreen_exit_events (
+            attempt_id INTEGER NOT NULL, event_id TEXT NOT NULL,
+            PRIMARY KEY (attempt_id, event_id)
         );
         CREATE TABLE IF NOT EXISTS responses (
             attempt_id INTEGER NOT NULL, question_id INTEGER NOT NULL,
@@ -477,6 +492,8 @@ def init_db():
     attempt_columns = {row["name"] for row in connection.execute("PRAGMA table_info(attempts)").fetchall()}
     if "started_at" not in attempt_columns:
         connection.execute("ALTER TABLE attempts ADD COLUMN started_at TEXT NOT NULL DEFAULT ''")
+    if "fullscreen_exits" not in attempt_columns:
+        connection.execute("ALTER TABLE attempts ADD COLUMN fullscreen_exits INTEGER NOT NULL DEFAULT 0")
     if "subject" not in exam_columns:
         connection.execute("ALTER TABLE exams ADD COLUMN subject TEXT NOT NULL DEFAULT 'General'")
     if "duration_minutes" not in exam_columns:
@@ -644,8 +661,6 @@ def normalized_name(value):
 
 def format_person_name(value):
     name = " ".join(unicodedata.normalize("NFKC", value or "").split())
-    if any(character.isdigit() for character in name):
-        raise ValueError("Names cannot contain numbers.")
     formatted_words = []
     for word in name.split(" "):
         if word.isupper() or word.islower():
@@ -1530,6 +1545,7 @@ def remove_user(user_id):
     else:
         execute("DELETE FROM responses WHERE attempt_id IN (SELECT id FROM attempts WHERE student_id = ?)", (user_id,))
         execute("DELETE FROM rewrite_permissions WHERE attempt_id IN (SELECT id FROM attempts WHERE student_id = ?)", (user_id,))
+        execute("DELETE FROM fullscreen_exit_events WHERE attempt_id IN (SELECT id FROM attempts WHERE student_id = ?)", (user_id,))
         execute("DELETE FROM attempts WHERE student_id = ?", (user_id,))
         execute("DELETE FROM users WHERE id = ?", (user_id,))
         flash("User permanently removed.", "success")
@@ -1559,6 +1575,7 @@ def remove_exam(exam_id):
     else:
         execute("DELETE FROM responses WHERE attempt_id IN (SELECT id FROM attempts WHERE exam_id = ?)", (exam_id,))
         execute("DELETE FROM rewrite_permissions WHERE attempt_id IN (SELECT id FROM attempts WHERE exam_id = ?)", (exam_id,))
+        execute("DELETE FROM fullscreen_exit_events WHERE attempt_id IN (SELECT id FROM attempts WHERE exam_id = ?)", (exam_id,))
         execute("DELETE FROM attempts WHERE exam_id = ?", (exam_id,))
         execute("DELETE FROM exam_questions WHERE exam_id = ?", (exam_id,))
         execute("DELETE FROM exams WHERE id = ?", (exam_id,))
@@ -1636,9 +1653,10 @@ def take_exam(exam_id):
         # collision if the student opens the rewrite link more than once.
         now = datetime.now().isoformat(timespec="seconds")
         execute("DELETE FROM responses WHERE attempt_id = ?", (existing["id"],))
+        execute("DELETE FROM fullscreen_exit_events WHERE attempt_id = ?", (existing["id"],))
         execute("DELETE FROM rewrite_permissions WHERE id = ?", (permission["id"],))
         execute(
-            "UPDATE attempts SET score = 0, total = 0, started_at = ?, submitted_at = '' WHERE id = ?",
+            "UPDATE attempts SET score = 0, total = 0, started_at = ?, submitted_at = '', fullscreen_exits = 0 WHERE id = ?",
             (now, existing["id"]),
         )
         existing = query(
@@ -1652,9 +1670,10 @@ def take_exam(exam_id):
         except (TypeError, ValueError):
             started = datetime.now()
             execute(
-                "UPDATE attempts SET started_at = ?, submitted_at = '' WHERE id = ?",
+                "UPDATE attempts SET started_at = ?, submitted_at = '', fullscreen_exits = 0 WHERE id = ?",
                 (started.isoformat(timespec="seconds"), existing["id"]),
             )
+            execute("DELETE FROM fullscreen_exit_events WHERE attempt_id = ?", (existing["id"],))
             existing = query(
                 "SELECT id, started_at, submitted_at FROM attempts WHERE id = ?",
                 (existing["id"],), one=True,
@@ -1664,6 +1683,9 @@ def take_exam(exam_id):
         if not existing:
             flash("Start the exam before submitting answers.", "error")
             return redirect(url_for("dashboard"))
+        if (datetime.now() - started).total_seconds() >= exam["duration_minutes"] * 60:
+            save_attempt_answers(existing["id"], {}, questions, submit=True)
+            return redirect(url_for("exam_result", exam_id=exam_id))
         answers = {}
         for question in questions:
             field = f"question_{question['id']}"
@@ -1744,6 +1766,8 @@ def save_exam_answers(exam_id):
     expired = (datetime.now() - started).total_seconds() >= attempt["duration_minutes"] * 60
     if attempt["submitted_at"]:
         return jsonify(status="submitted", result_url=url_for("exam_result", exam_id=exam_id))
+    if expired:
+        answers = {}
     result = save_attempt_answers(
         attempt["id"], answers, questions,
         submit=payload.get("submit") is True or expired,
@@ -1753,6 +1777,71 @@ def save_exam_answers(exam_id):
     if result == "submitted":
         return jsonify(status="submitted", result_url=url_for("exam_result", exam_id=exam_id))
     return jsonify(status="saved")
+
+
+@app.post("/exams/<int:exam_id>/fullscreen-exit")
+@login_required("student")
+def record_fullscreen_exit(exam_id):
+    attempt = query(
+        """SELECT a.id, a.started_at, a.submitted_at, a.fullscreen_exits, e.duration_minutes
+        FROM attempts a JOIN exams e ON e.id = a.exam_id
+        WHERE a.exam_id = ? AND a.student_id = ?""",
+        (exam_id, current_user()["id"]), one=True,
+    )
+    if not attempt:
+        return jsonify(error="No active attempt was found for this examination."), 404
+    if attempt["submitted_at"]:
+        return jsonify(
+            status="submitted", reason="already_submitted",
+            violations=attempt["fullscreen_exits"],
+            result_url=url_for("exam_result", exam_id=exam_id),
+        )
+    payload = request.get_json(silent=True)
+    event_id = payload.get("event_id") if isinstance(payload, dict) else None
+    if not isinstance(event_id, str) or not re.fullmatch(r"[A-Za-z0-9_-]{8,80}", event_id):
+        return jsonify(error="The fullscreen violation event is invalid."), 400
+    try:
+        started = datetime.fromisoformat(attempt["started_at"])
+    except (TypeError, ValueError):
+        return jsonify(error="The attempt timer is invalid."), 400
+    questions = query(
+        """SELECT q.id, q.correct_option FROM questions q
+        JOIN exam_questions eq ON eq.question_id = q.id
+        WHERE eq.exam_id = ? ORDER BY eq.position""",
+        (exam_id,),
+    )
+    expired = (datetime.now() - started).total_seconds() >= attempt["duration_minutes"] * 60
+    if expired:
+        save_attempt_answers(attempt["id"], {}, questions, submit=True)
+        return jsonify(
+            status="submitted", reason="time_expired",
+            violations=attempt["fullscreen_exits"],
+            result_url=url_for("exam_result", exam_id=exam_id),
+        )
+
+    insert_event_sql = (
+        "INSERT IGNORE INTO fullscreen_exit_events(attempt_id, event_id) VALUES (?, ?)"
+        if DB_ENGINE == "mysql"
+        else "INSERT OR IGNORE INTO fullscreen_exit_events(attempt_id, event_id) VALUES (?, ?)"
+    )
+    execute(insert_event_sql, (attempt["id"], event_id))
+    execute(
+        """UPDATE attempts SET fullscreen_exits = (
+            SELECT COUNT(*) FROM fullscreen_exit_events WHERE attempt_id = ?
+        ) WHERE id = ? AND submitted_at = ''""",
+        (attempt["id"], attempt["id"]),
+    )
+    violations = query(
+        "SELECT fullscreen_exits FROM attempts WHERE id = ?",
+        (attempt["id"],), one=True,
+    )["fullscreen_exits"]
+    if violations >= 4:
+        save_attempt_answers(attempt["id"], {}, questions, submit=True)
+        return jsonify(
+            status="submitted", reason="fullscreen_limit", violations=violations,
+            result_url=url_for("exam_result", exam_id=exam_id),
+        )
+    return jsonify(status="warning", violations=violations, remaining=4 - violations)
 
 
 @app.get("/exams/<int:exam_id>/result")
@@ -2373,6 +2462,7 @@ def admin():
                 statements = [
                     "DELETE FROM responses",
                     "DELETE FROM rewrite_permissions",
+                    "DELETE FROM fullscreen_exit_events",
                     "DELETE FROM attempts",
                     "DELETE FROM exam_questions",
                     "DELETE FROM exams",
@@ -2394,6 +2484,7 @@ def admin():
                         """
                         DELETE FROM responses;
                         DELETE FROM rewrite_permissions;
+                        DELETE FROM fullscreen_exit_events;
                         DELETE FROM attempts;
                         DELETE FROM exam_questions;
                         DELETE FROM exams;
@@ -2780,6 +2871,101 @@ def resolve_portal_teacher_conflict(username):
             flash(str(error), "error")
         else:
             flash(f"Teacher account '{username}' now uses the {authority} version on both systems.", "success")
+    return redirect(url_for("admin_question_submissions"))
+
+
+@app.post("/admin/question-submissions/batch-approve")
+@login_required("admin")
+def batch_approve_question_submissions():
+    selected_ids = request.form.getlist("submission_ids")
+    if not selected_ids or len(selected_ids) > 100:
+        flash("Select between 1 and 100 pending questions to approve.", "error")
+        return redirect(url_for("admin_question_submissions"))
+    if any(not re.fullmatch(r"[1-9]\d{0,14}", value) for value in selected_ids):
+        flash("One or more selected question submissions are invalid.", "error")
+        return redirect(url_for("admin_question_submissions"))
+    submission_ids = [int(value) for value in selected_ids]
+    if len(set(submission_ids)) != len(submission_ids):
+        flash("Each question submission can only be selected once.", "error")
+        return redirect(url_for("admin_question_submissions"))
+
+    placeholders = ", ".join("?" for _ in submission_ids)
+    connection = db()
+    try:
+        if DB_ENGINE == "mysql":
+            connection.begin()
+            submissions = execute_on_connection(
+                connection,
+                f"SELECT * FROM question_submissions WHERE id IN ({placeholders}) AND status = 'pending' FOR UPDATE",
+                submission_ids,
+            ).fetchall()
+        else:
+            connection.execute("BEGIN IMMEDIATE")
+            submissions = execute_on_connection(
+                connection,
+                f"SELECT * FROM question_submissions WHERE id IN ({placeholders}) AND status = 'pending'",
+                submission_ids,
+            ).fetchall()
+        if len(submissions) != len(submission_ids):
+            connection.rollback()
+            flash("One or more selected questions have already been reviewed. No questions were approved.", "error")
+            return redirect(url_for("admin_question_submissions"))
+
+        existing_questions = execute_on_connection(
+            connection,
+            "SELECT subject, stem FROM questions",
+        ).fetchall()
+        question_keys = {
+            (normalized_name(row["subject"]), normalized_name(row["stem"]))
+            for row in existing_questions
+        }
+        for submission in submissions:
+            question_key = (
+                normalized_name(submission["subject"]),
+                normalized_name(submission["stem"]),
+            )
+            if question_key in question_keys:
+                connection.rollback()
+                flash("A selected question already exists in the question bank. No questions were approved.", "error")
+                return redirect(url_for("admin_question_submissions"))
+            question_keys.add(question_key)
+
+        reviewed_at = datetime.now().isoformat(timespec="seconds")
+        for submission in submissions:
+            execute_on_connection(
+                connection,
+                """INSERT INTO questions
+                (subject, topic, class_name, image_path, stem, option_a, option_b, option_c, option_d,
+                 correct_option, difficulty, explanation, standard, created_by, created_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                (
+                    submission["subject"], submission["topic"], submission["class_name"],
+                    submission["image_path"], submission["stem"], submission["option_a"],
+                    submission["option_b"], submission["option_c"], submission["option_d"],
+                    submission["correct_option"], submission["difficulty"],
+                    submission["explanation"], submission["standard"], current_user()["id"],
+                    reviewed_at,
+                ),
+            )
+            update = execute_on_connection(
+                connection,
+                """UPDATE question_submissions SET status = 'approved', feedback = '', reviewed_at = ?,
+                decision_synced = 0 WHERE id = ? AND status = 'pending'""",
+                (reviewed_at, submission["id"]),
+            )
+            if update.rowcount != 1:
+                raise RuntimeError("A selected question submission changed during batch approval.")
+        connection.commit()
+    except Exception:
+        connection.rollback()
+        raise
+    finally:
+        connection.close()
+
+    flash(
+        f"{len(submissions)} question(s) approved into the local question bank; they are not published in an exam.",
+        "success",
+    )
     return redirect(url_for("admin_question_submissions"))
 
 

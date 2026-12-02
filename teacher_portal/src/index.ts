@@ -56,7 +56,7 @@ function page(
     : `<header><a class="brand" href="/">${branding.logo_present ? '<img src="/brand/logo" alt="">' : ""}${escapeHtml(branding.school_name)}</a><span>Teacher question portal</span></header>`;
   return new Response(
     `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${escapeHtml(title)} · ${escapeHtml(branding.school_name)}</title><meta name="description" content="${escapeHtml(description)}"><meta property="og:type" content="website"><meta property="og:title" content="${escapeHtml(branding.school_name)}"><meta property="og:description" content="${escapeHtml(description)}">${previewImage ? `<meta property="og:image" content="${escapeHtml(previewImage)}"><meta property="og:image:secure_url" content="${escapeHtml(previewImage)}"><meta name="twitter:card" content="summary"><meta name="twitter:image" content="${escapeHtml(previewImage)}">` : ""}<style>
-      :root{font-family:system-ui,Segoe UI,sans-serif;color:#172b4d;background:#f3f6fa}body{margin:0}header{display:flex;gap:1rem;align-items:center;justify-content:space-between;padding:1rem max(1rem,calc((100% - 960px)/2));background:#102a43;color:#fff}header a{color:#fff;font-weight:700;text-decoration:none}.brand{display:flex;align-items:center;gap:.6rem}.brand img{width:2rem;height:2rem;object-fit:contain;background:#fff;border-radius:4px}header span{font-size:.9rem}main{max-width:960px;margin:2rem auto;padding:0 1rem}.panel{background:#fff;border:1px solid #d7e0ea;border-radius:12px;padding:1.25rem;margin:1rem 0}.grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:1rem}label{display:block;font-weight:600}label small{display:block;color:#52677d;font-weight:400}input,select,textarea{box-sizing:border-box;width:100%;padding:.7rem;border:1px solid #829ab1;border-radius:6px;margin-top:.35rem;font:inherit}textarea{min-height:6rem}button,.button{display:inline-block;border:0;border-radius:6px;padding:.7rem 1rem;background:#0b65a5;color:white;font:inherit;font-weight:600;text-decoration:none;cursor:pointer}button.secondary{background:#e7eef5;color:#102a43}button.danger{background:#a61b1b}.full{grid-column:1/-1}.notice{padding:.8rem 1rem;background:#e6f4ea;border-radius:6px}.error{background:#fde8e8}.muted{color:#52677d}.status{font-weight:700}.status-pending{color:#8a4b08}.status-approved{color:#16723c}.status-rejected{color:#a61b1b}img.submission-image{display:block;max-width:min(100%,420px);max-height:320px;object-fit:contain;margin:.75rem 0;border:1px solid #d7e0ea}table{width:100%;border-collapse:collapse}th,td{text-align:left;padding:.7rem;border-bottom:1px solid #d7e0ea;vertical-align:top}.actions{display:flex;gap:.5rem;flex-wrap:wrap}@media(max-width:640px){header{flex-wrap:wrap}.grid{grid-template-columns:1fr}.full{grid-column:auto}table{display:block;overflow:auto}}
+      :root{font-family:system-ui,Segoe UI,sans-serif;color:#172b4d;background:#f3f6fa}body{margin:0}header{display:flex;gap:1rem;align-items:center;justify-content:space-between;padding:1rem max(1rem,calc((100% - 960px)/2));background:#102a43;color:#fff}header a{color:#fff;font-weight:700;text-decoration:none}.brand{display:flex;align-items:center;gap:.6rem}.brand img{width:2rem;height:2rem;object-fit:contain;background:#fff;border-radius:4px}header span{font-size:.9rem}main{max-width:960px;margin:2rem auto;padding:0 1rem}.panel{background:#fff;border:1px solid #d7e0ea;border-radius:12px;padding:1.25rem;margin:1rem 0}.grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:1rem}label{display:block;font-weight:600}label small{display:block;color:#52677d;font-weight:400}input,select,textarea{box-sizing:border-box;width:100%;padding:.7rem;border:1px solid #829ab1;border-radius:6px;margin-top:.35rem;font:inherit}input[type=checkbox]{width:auto;margin-right:.4rem}textarea{min-height:6rem}button,.button{display:inline-block;border:0;border-radius:6px;padding:.7rem 1rem;background:#0b65a5;color:white;font:inherit;font-weight:600;text-decoration:none;cursor:pointer}button.secondary{background:#e7eef5;color:#102a43}button.danger{background:#a61b1b}.full{grid-column:1/-1}.notice{padding:.8rem 1rem;background:#e6f4ea;border-radius:6px}.error{background:#fde8e8}.muted{color:#52677d}.status{font-weight:700}.status-pending{color:#8a4b08}.status-approved{color:#16723c}.status-rejected{color:#a61b1b}img.submission-image{display:block;max-width:min(100%,420px);max-height:320px;object-fit:contain;margin:.75rem 0;border:1px solid #d7e0ea}table{width:100%;border-collapse:collapse}th,td{text-align:left;padding:.7rem;border-bottom:1px solid #d7e0ea;vertical-align:top}.actions{display:flex;gap:.5rem;flex-wrap:wrap}@media(max-width:640px){header{flex-wrap:wrap}.grid{grid-template-columns:1fr}.full{grid-column:auto}table{display:block;overflow:auto}}
     </style></head><body>${nav}<main>${notice ? `<p class="notice">${escapeHtml(notice)}</p>` : ""}${content}</main>${script ? `<script nonce="${nonce}">${script}</script>` : ""}</body></html>`,
     {
       status: 200,
@@ -588,10 +588,16 @@ function portalAdminPage(
   ] as const;
   const content = `<h1>Online submission review</h1>
     <p class="muted">Reviewing here works without the school server. Decisions are copied into the local question bank on its next successful sync; approval does not publish an exam.</p>
+    <p><a href="/admin/results">View student results</a></p>
     <nav class="actions" aria-label="Submission filters">${filters.map(([value, label]) =>
       `<a class="button secondary" href="/admin?status=${value}"${status === value ? ' aria-current="page"' : ""}>${label}</a>`,
     ).join("")}</nav>
+    ${status === "pending" && submissions.length ? `<form id="batch-approve-form" method="post" action="/admin/submissions/batch-approve">
+      <button>Approve selected questions</button>
+      <p class="muted">Select pending questions below. Batch approval adds them to the question bank after the next school-server sync.</p>
+    </form>` : ""}
     ${submissions.length ? submissions.map((item) => `<section class="panel">
+      ${status === "pending" ? `<label><input type="checkbox" name="submission_ids" value="${escapeHtml(item.id)}" form="batch-approve-form"> Select for batch approval</label>` : ""}
       <h2>${escapeHtml(item.subject)} · ${escapeHtml(item.topic)}</h2>
       <p class="muted">${escapeHtml(item.teacher_name)} (${escapeHtml(item.teacher_username)}) · ${escapeHtml(item.class_name || "All classes")} · ${escapeHtml(item.submitted_at)}</p>
       <p><strong>Status:</strong> ${escapeHtml(item.status)}</p>
@@ -608,6 +614,46 @@ function portalAdminPage(
       </form>` : ""}
     </section>`).join("") : `<section class="panel"><p>No submissions in this view.</p></section>`}`;
   return page("Online submission review", content, undefined, notice, imageSource, "", admin, branding, portalOrigin);
+}
+
+function portalAdminResultsPage(admin: PortalAdmin, results: ExamResult[], filters: {
+  className: string;
+  subject: string;
+  examType: string;
+}, branding = DEFAULT_BRANDING, portalOrigin = "https://portal.invalid") {
+  const classes = [...new Set(results.map((result) => result.class_name))].sort();
+  const subjects = [...new Set(results.map((result) => result.subject))].sort();
+  const examTypes = [...new Set(results.map((result) => result.exam_type))].sort();
+  const filteredResults = results.filter((result) =>
+    (!filters.className || result.class_name === filters.className) &&
+    (!filters.subject || result.subject === filters.subject) &&
+    (!filters.examType || result.exam_type === filters.examType),
+  );
+  const rows = filteredResults.map((result) => {
+    const percentage = result.total ? (result.score / result.total * 100).toFixed(1) : "0.0";
+    const score = Number.isInteger(result.score) ? String(result.score) : result.score.toFixed(1);
+    return `<tr><td>${escapeHtml(result.submitted_at)}</td><td>${escapeHtml(result.student_name)}</td>
+      <td>${escapeHtml(result.student_username)}</td><td>${escapeHtml(result.class_name || "Unassigned")}</td>
+      <td>${escapeHtml(result.title)}</td><td>${escapeHtml(result.subject)}</td><td>${escapeHtml(result.exam_type)}</td>
+      <td>${escapeHtml(score)} / ${escapeHtml(result.total)}</td><td>${percentage}%</td></tr>`;
+  }).join("");
+  const options = (values: string[], selected: string, label: string) =>
+    `<option value="">All ${label}</option>${values.map((value) =>
+      `<option value="${escapeHtml(value)}"${value === selected ? " selected" : ""}>${escapeHtml(value)}</option>`,
+    ).join("")}`;
+  const content = `<h1>Student results</h1>
+    <p class="muted">Synced student examination results from the school server.</p>
+    <p><a href="/admin">Back to question review</a></p>
+    <form method="get" action="/admin/results" class="panel grid">
+      <label>Class<select name="class_name">${options(classes, filters.className, "classes")}</select></label>
+      <label>Subject<select name="subject">${options(subjects, filters.subject, "subjects")}</select></label>
+      <label>Exam type<select name="exam_type">${options(examTypes, filters.examType, "exam types")}</select></label>
+      <div class="full actions"><button>Apply filters</button><a class="button secondary" href="/admin/results">Reset</a></div>
+    </form>
+    ${filteredResults.length
+      ? `<section class="panel"><table><thead><tr><th>Submitted</th><th>Student</th><th>Username</th><th>Class</th><th>Exam</th><th>Subject</th><th>Type</th><th>Score</th><th>Percent</th></tr></thead><tbody>${rows}</tbody></table></section>`
+      : `<section class="panel"><p>${results.length ? "No results match these filters." : "No student results have synced to the online portal yet."}</p></section>`}`;
+  return page("Student results", content, undefined, "", null, "", admin, branding, portalOrigin);
 }
 
 async function login(request: Request, env: Env) {
@@ -1177,6 +1223,29 @@ async function reviewPortalSubmission(request: Request, env: Env, admin: PortalA
   return redirect("/admin?notice=Review%20decision%20saved.%20It%20will%20sync%20to%20the%20school%20server.");
 }
 
+async function batchApprovePortalSubmissions(request: Request, env: Env) {
+  if (!validOrigin(request)) return redirect("/admin?notice=The%20review%20request%20could%20not%20be%20verified.");
+  const form = await request.formData();
+  const ids = form.getAll("submission_ids");
+  if (!ids.length || ids.length > 100 ||
+      ids.some((id) => typeof id !== "string" || !UUID_PATTERN.test(id)) ||
+      new Set(ids).size !== ids.length) {
+    return redirect("/admin?notice=Select%20between%201%20and%20100%20unique%20pending%20questions.");
+  }
+  let approved = 0;
+  let alreadyApproved = 0;
+  let conflicts = 0;
+  const decidedAt = new Date().toISOString();
+  for (const id of ids as string[]) {
+    const outcome = await env.store.applyDecision(id, "approved", "", decidedAt);
+    if (outcome === "conflict") conflicts += 1;
+    else if (outcome === "already_synced") alreadyApproved += 1;
+    else approved += 1;
+  }
+  const notice = `Approved ${approved} question(s).${alreadyApproved ? ` ${alreadyApproved} question(s) were already approved.` : ""}${conflicts ? ` ${conflicts} question(s) were reviewed differently and were not changed.` : ""} Decisions sync to the school server.`;
+  return redirect(`/admin?notice=${encodeURIComponent(notice)}`);
+}
+
 async function prepareImageUpload(request: Request, env: Env) {
   if (!validOrigin(request)) return json({ error: "The upload request could not be verified." }, 403);
   const teacher = await getTeacher(request, env);
@@ -1448,6 +1517,21 @@ async function router(request: Request, env: Env): Promise<Response> {
     }
     const admin = await getPortalAdmin(request, env);
     if (!admin) return redirect("/admin/login");
+    if (method === "GET" && path === "/admin/results") {
+      const results = await env.store.listAdminResults();
+      const requestedFilters = {
+        className: url.searchParams.get("class_name") ?? "",
+        subject: url.searchParams.get("subject") ?? "",
+        examType: url.searchParams.get("exam_type") ?? "",
+      };
+      return portalAdminResultsPage(
+        admin,
+        results,
+        requestedFilters,
+        await env.store.getBranding(),
+        requestPortalOrigin(request),
+      );
+    }
     if (method === "GET" && path === "/admin") {
       const requestedStatus = url.searchParams.get("status") ?? "pending";
       const status = ["pending", "approved", "rejected", "all"].includes(requestedStatus)
@@ -1470,6 +1554,9 @@ async function router(request: Request, env: Env): Promise<Response> {
     }
     const reviewMatch = path.match(/^\/admin\/submissions\/([0-9a-fA-F-]{36})\/review$/);
     if (method === "POST" && reviewMatch) return reviewPortalSubmission(request, env, admin, reviewMatch[1]);
+    if (method === "POST" && path === "/admin/submissions/batch-approve") {
+      return batchApprovePortalSubmissions(request, env);
+    }
     return new Response("Not found", { status: 404 });
   }
 

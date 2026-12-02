@@ -147,6 +147,116 @@ test("online review dashboard requires its separate administrator session", asyn
   assert.equal(response.headers.location, "/admin/login");
 });
 
+test("online review dashboard lets administrators select pending questions for batch approval", async () => {
+  const response = await handleAwsEvent(event("/admin", "GET", {
+    headers: {
+      host: "portal.execute-api.us-east-1.amazonaws.com",
+      cookie: "portal_admin_session=test-admin-session",
+    },
+  }), {
+    store: {
+      findAdminForSession: async () => ({ username: "school.admin", full_name: "School Administrator" }),
+      getBranding: async () => ({ school_name: "North School", logo_present: false }),
+      listAdminSubmissions: async () => [{
+        id: "123e4567-e89b-12d3-a456-426614174000",
+        subject: "Science",
+        topic: "Plants",
+        teacher_name: "Ada Teacher",
+        teacher_username: "ada.teacher",
+        class_name: "Class 1",
+        submitted_at: "2026-10-20T12:00:00",
+        status: "pending",
+        stem: "Which part absorbs water?",
+        option_a: "Leaf",
+        option_b: "Root",
+        option_c: "Flower",
+        option_d: "Stem",
+        correct_option: "B",
+        difficulty: "easy",
+        explanation: "",
+        standard: "",
+        feedback: "",
+        image_key: null,
+      }],
+    },
+    images: { getAllowedImageSource: () => null },
+  });
+
+  assert.equal(response.statusCode, 200);
+  assert.match(response.body, /id="batch-approve-form"/);
+  assert.match(response.body, /name="submission_ids"/);
+  assert.match(response.body, /form="batch-approve-form"/);
+  assert.match(response.body, /View student results/);
+});
+
+test("online portal administrators can view synced student results", async () => {
+  const results = [{
+    id: "result-1",
+    student_name: "Student One",
+    student_username: "student.one",
+    class_name: "Class 1",
+    title: "Term Test",
+    subject: "Science",
+    exam_type: "quiz",
+    score: 8,
+    total: 10,
+    submitted_at: "2026-10-20T12:00:00",
+  }];
+  let requestedResults = false;
+  const response = await handleAwsEvent(event("/admin/results", "GET", {
+    headers: {
+      host: "portal.execute-api.us-east-1.amazonaws.com",
+      cookie: "portal_admin_session=test-admin-session",
+    },
+  }), {
+    store: {
+      findAdminForSession: async () => ({ username: "school.admin", full_name: "School Administrator" }),
+      getBranding: async () => ({ school_name: "North School", logo_present: false }),
+      listAdminResults: async () => {
+        requestedResults = true;
+        return results;
+      },
+    },
+  });
+
+  assert.equal(response.statusCode, 200);
+  assert.equal(requestedResults, true);
+  assert.match(response.body, /Student One/);
+  assert.match(response.body, /Term Test/);
+  assert.match(response.body, /80\.0%/);
+  assert.match(response.body, /Back to question review/);
+});
+
+test("online portal administrators can batch approve selected questions", async () => {
+  const approved = [];
+  const submissionIds = [
+    "123e4567-e89b-12d3-a456-426614174000",
+    "123e4567-e89b-12d3-a456-426614174001",
+  ];
+  const response = await handleAwsEvent(event("/admin/submissions/batch-approve", "POST", {
+    headers: {
+      host: "portal.execute-api.us-east-1.amazonaws.com",
+      origin: "https://portal.execute-api.us-east-1.amazonaws.com",
+      cookie: "portal_admin_session=test-admin-session",
+      "content-type": "application/x-www-form-urlencoded",
+    },
+    body: submissionIds.map((id) => `submission_ids=${id}`).join("&"),
+  }), {
+    store: {
+      findAdminForSession: async () => ({ username: "school.admin", full_name: "School Administrator" }),
+      applyDecision: async (id, status, feedback) => {
+        approved.push({ id, status, feedback });
+        return "updated";
+      },
+    },
+  });
+
+  assert.equal(response.statusCode, 303);
+  assert.equal(approved.length, 2);
+  assert.ok(approved.every((decision) => decision.status === "approved" && decision.feedback === ""));
+  assert.match(response.headers.location, /2%20question/);
+});
+
 test("teacher account sync APIs reject requests without the sync token", async () => {
   const response = await handler(event("/api/sync/teachers"));
   assert.equal(response.statusCode, 401);

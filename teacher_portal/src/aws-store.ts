@@ -736,6 +736,23 @@ export class DynamoPortalStore implements PortalStore {
       .sort((left, right) => right.submitted_at.localeCompare(left.submitted_at))
       .slice(0, 250);
   }
+
+  async listAdminResults() {
+    const results: ExamResult[] = [];
+    let lastKey: Record<string, unknown> | undefined;
+    do {
+      const page = await dynamo.send(new ScanCommand({
+        TableName: config.examResultsTable,
+        Limit: 250 - results.length,
+        ExclusiveStartKey: lastKey,
+      }));
+      results.push(...(page.Items ?? []) as ExamResult[]);
+      lastKey = page.LastEvaluatedKey;
+    } while (lastKey && results.length < 250);
+    return results
+      .sort((left, right) => right.submitted_at.localeCompare(left.submitted_at))
+      .slice(0, 250);
+  }
 }
 
 export class S3ImageStore implements ImageStore {

@@ -85,6 +85,98 @@ class QuestionSubmissionAdminTests(unittest.TestCase):
             0,
         )
 
+    def test_pending_review_queue_offers_batch_approval_selection(self):
+        response = self.client.get("/admin/question-submissions")
+        page = response.get_data(as_text=True)
+
+        self.assertEqual(response.status_code, 200)
+        self.assertIn('id="batch-approve-form"', page)
+        self.assertIn(f'value="{self.submission_id}" form="batch-approve-form"', page)
+        self.assertIn("Approve selected questions", page)
+
+    def test_batch_approval_adds_each_selected_pending_question(self):
+        second_submission_id = assessment_app.execute(
+            """INSERT INTO question_submissions
+            (remote_id, teacher_name, teacher_username, subject, topic, class_name, image_path,
+             stem, option_a, option_b, option_c, option_d, correct_option, difficulty,
+             explanation, standard, status, feedback, submitted_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', '', ?)""",
+            (
+                "123e4567-e89b-12d3-a456-426614174001",
+                "Teacher Name", "teacher.name", "Biology", "Roots", "SS1", "",
+                "Which part anchors the plant?", "Leaf", "Root", "Flower", "Stem",
+                "B", "easy", "", "", "2026-10-15T12:01:00Z",
+            ),
+        )
+
+        response = self.client.post(
+            "/admin/question-submissions/batch-approve",
+            data={"submission_ids": [str(self.submission_id), str(second_submission_id)]},
+        )
+
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(
+            assessment_app.query(
+                "SELECT COUNT(*) AS count FROM questions WHERE subject = 'Biology'",
+                one=True,
+            )["count"],
+            2,
+        )
+        self.assertEqual(
+            assessment_app.query(
+                "SELECT COUNT(*) AS count FROM question_submissions WHERE status = 'approved'",
+                one=True,
+            )["count"],
+            2,
+        )
+
+    def test_batch_approval_is_all_or_nothing_when_a_selected_question_is_duplicate(self):
+        second_submission_id = assessment_app.execute(
+            """INSERT INTO question_submissions
+            (remote_id, teacher_name, teacher_username, subject, topic, class_name, image_path,
+             stem, option_a, option_b, option_c, option_d, correct_option, difficulty,
+             explanation, standard, status, feedback, submitted_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', '', ?)""",
+            (
+                "123e4567-e89b-12d3-a456-426614174002",
+                "Teacher Name", "teacher.name", "Biology", "Roots", "SS1", "",
+                "Which part anchors the plant?", "Leaf", "Root", "Flower", "Stem",
+                "B", "easy", "", "", "2026-10-15T12:01:00Z",
+            ),
+        )
+        assessment_app.execute(
+            """INSERT INTO questions
+            (subject, topic, class_name, image_path, stem, option_a, option_b, option_c,
+             option_d, correct_option, difficulty, created_by, created_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+            (
+                "Biology", "Roots", "SS1", "", "Which part absorbs water?",
+                "Leaf", "Root", "Flower", "Stem", "B", "easy", self.admin_id,
+                "2026-10-15T12:00:00",
+            ),
+        )
+
+        response = self.client.post(
+            "/admin/question-submissions/batch-approve",
+            data={"submission_ids": [str(self.submission_id), str(second_submission_id)]},
+        )
+
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(
+            assessment_app.query(
+                "SELECT COUNT(*) AS count FROM question_submissions WHERE status = 'approved'",
+                one=True,
+            )["count"],
+            0,
+        )
+        self.assertEqual(
+            assessment_app.query(
+                "SELECT COUNT(*) AS count FROM question_submissions WHERE status = 'pending'",
+                one=True,
+            )["count"],
+            2,
+        )
+
     def test_rejection_keeps_question_out_of_bank_and_saves_feedback(self):
         response = self.client.post(
             f"/admin/question-submissions/{self.submission_id}/review",
@@ -636,7 +728,8 @@ class QuestionSubmissionAdminTests(unittest.TestCase):
             self.assertIn("Enter fullscreen", page)
             self.assertIn("Continue without fullscreen", page)
             self.assertIn("Fullscreen was exited", page)
-            self.assertIn("The exam timer is already running", page)
+            self.assertIn("a fourth exit automatically submits the exam", page)
+            self.assertIn("The exam clock is already running", page)
         finally:
             if exam_id is not None:
                 attempt = assessment_app.query(
